@@ -2,6 +2,10 @@
 anilist_cache.json
 undo_log.json
 plex_preview.txt
+subtitle_preview.txt
+undo_subtitles.json
+subtitle_backup/
+health_report.txt
 files.txt
 folders.txt
 *.log
