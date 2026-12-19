@@ -1,0 +1,8 @@
+# Local data and logs - do not commit
+anilist_cache.json
+undo_log.json
+plex_preview.txt
+files.txt
+folders.txt
+*.log
+__pycache__/
