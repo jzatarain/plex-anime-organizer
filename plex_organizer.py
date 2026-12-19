@@ -729,11 +729,25 @@ def extract_special_label(base_name, safe_title, fallback_subtitle=None):
     return None
 
 
-def get_next_available_episode(dest_folder, safe_title, season, ext, reserved_episodes):
+def folder_has_duplicate_episodes(dest_folder, season):
+    if not os.path.isdir(dest_folder):
+        return False
+    seen = set()
+    for existing in os.listdir(dest_folder):
+        m = re.search(rf'\bS{season:02d}E0*(\d+)', existing, re.IGNORECASE)
+        if m:
+            ep = int(m.group(1))
+            if ep in seen:
+                return True
+            seen.add(ep)
+    return False
+
+
+def get_next_available_episode(dest_folder, safe_title, season, ext, reserved_episodes, scan_folder=True):
     folder_key = dest_folder.lower()
     used = reserved_episodes.setdefault(folder_key, set())
 
-    if os.path.exists(dest_folder):
+    if scan_folder and os.path.exists(dest_folder):
         for existing in os.listdir(dest_folder):
             if " - ALT (" in existing:
                 continue
@@ -1143,8 +1157,10 @@ def main():
                         season = 0
                         dest_folder = os.path.join(active_root, "Season 00")
                         video_key = (dest_folder.lower(), unwrapped_base.lower())
+                        s00_has_dupes = folder_has_duplicate_episodes(dest_folder, 0)
                         already_in_s00 = (
-                            rel_subpath.lower() == "season 00"
+                            not s00_has_dupes
+                            and rel_subpath.lower() == "season 00"
                             and file_name.lower().startswith(f"{active_title.lower()} - s00e")
                         )
                         if already_in_s00:
@@ -1166,7 +1182,9 @@ def main():
                             if ext in SUBTITLE_EXTS and video_key in movie_ep_by_base:
                                 ep_num = movie_ep_by_base[video_key]
                             else:
-                                ep_num = get_next_available_episode(dest_folder, active_title, 0, ext, reserved_episodes)
+                                ep_num = get_next_available_episode(
+                                    dest_folder, active_title, 0, ext, reserved_episodes, scan_folder=not s00_has_dupes
+                                )
                                 if ext not in SUBTITLE_EXTS:
                                     movie_ep_by_base[video_key] = ep_num
 
@@ -1195,8 +1213,10 @@ def main():
                     used_eps = reserved_episodes.setdefault(folder_key, set())
                     video_key = (folder_key, unwrapped_base.lower())
 
+                    s00_has_dupes = season == 0 and folder_has_duplicate_episodes(dest_folder, 0)
                     already_in_s00 = (
                         season == 0
+                        and not s00_has_dupes
                         and rel_subpath.lower() == "season 00"
                         and file_name.lower().startswith(f"{active_title.lower()} - s00e")
                     )
@@ -1212,9 +1232,12 @@ def main():
                         elif season == 0 and (
                             eff_forced_season == 0
                             or (eff_forced_season is None and is_special_item(unwrapped_base + ext, rel_subpath, active_title))
+                            or s00_has_dupes
                             or episode is None or episode == 0 or episode == 99 or episode in used_eps
                         ):
-                            episode = get_next_available_episode(dest_folder, active_title, season, ext, reserved_episodes)
+                            episode = get_next_available_episode(
+                                dest_folder, active_title, season, ext, reserved_episodes, scan_folder=not s00_has_dupes
+                            )
                         elif episode is not None and ext not in SUBTITLE_EXTS:
                             used_eps.add(episode)
                             if end_episode:

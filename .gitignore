@@ -1,6 +1,7 @@
 # Local data and logs - do not commit
 anilist_cache.json
 undo_log.json
+repair_undo.json
 plex_preview.txt
 subtitle_preview.txt
 undo_subtitles.json
