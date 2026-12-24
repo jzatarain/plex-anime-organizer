@@ -362,6 +362,53 @@ def shares_title_prefix(title_a, title_b):
     return words_a[:2] == words_b[:2]
 
 
+def shares_franchise_title(title_a, title_b):
+    """True when two titles share most of their core words, regardless of word order
+    (e.g. 'Sayonara Zetsubou Sensei' vs 'Zoku Sayonara Zetsubou Sensei' or
+    'Goku Sayonara Zetsubou Sensei' vs 'Zan Sayonara Zetsubou Sensei')."""
+    if shares_title_prefix(title_a, title_b):
+        return True
+    words_a = set(w for w in normalize_text(title_a).split() if len(w) >= 2 and w not in STOP_WORDS)
+    words_b = set(w for w in normalize_text(title_b).split() if len(w) >= 2 and w not in STOP_WORDS)
+    if not words_a or not words_b:
+        return False
+    common = words_a & words_b
+    return len(common) >= 2 and len(common) * 2 >= min(len(words_a), len(words_b))
+
+
+# Season 00 episode numbers that must match TMDB/TVDB specials order.
+# AniList has no special numbering, so some franchises need an explicit map.
+# show title (normalized) -> {special name (normalized): (first S00 number, label)}
+SPECIAL_NUMBER_OVERRIDES = {
+    "sayonara zetsubou sensei": {
+        "sayonara zetsubou sensei jo zetsubou shoujo senshuu": (1, "Jo - Zetsubou Shoujo Senshuu"),
+        "sayonara zetsubou sensei jo zoku zetsubou shoujo senshuu": (2, "Jo - Zoku Zetsubou Shoujo Senshuu"),
+        "goku sayonara zetsubou sensei": (3, "Goku Sayonara Zetsubou Sensei - {n:02d}"),
+        "zan sayonara zetsubou sensei bangaichi": (6, "Zan Sayonara Zetsubou Sensei Bangaichi - {n:02d}"),
+        "sayonara zetsubou sensei special": (8, "Sayonara Zetsubou Sensei Special"),
+    },
+}
+
+
+def canonical_special_number(safe_title, text_parts, ordinal):
+    """Return (S00 episode number, label) from SPECIAL_NUMBER_OVERRIDES, or (None, None)."""
+    mapping = SPECIAL_NUMBER_OVERRIDES.get(normalize_text(safe_title))
+    if not mapping:
+        return None, None
+    text = normalize_text(" ".join(p for p in text_parts if p))
+    step = ordinal if ordinal and ordinal >= 1 else 1
+    for name in sorted(mapping, key=len, reverse=True):
+        if name in text:
+            first, label = mapping[name]
+            number = first + step - 1
+            try:
+                label = label.format(n=step)
+            except (IndexError, KeyError, ValueError):
+                pass
+            return number, label
+    return None, None
+
+
 def is_direct_sequel(parent_meta, child_meta):
     if not shares_title_prefix(parent_meta.get("title", ""), child_meta.get("title", "")):
         return False
@@ -426,7 +473,10 @@ def resolve_series_hierarchy(anime_meta, original_clean_name, cache):
     for _ in range(12):
         next_rel = None
         if current.get("format") in ("TV", "TV_SHORT") or is_standalone_ona_series:
-            priority_rules = [(("PREQUEL",), ("TV", "TV_SHORT", "ONA"))]
+            priority_rules = [
+                (("PREQUEL",), ("TV", "TV_SHORT", "ONA")),
+                (("PREQUEL",), ("OVA", "SPECIAL", "MOVIE")),
+            ]
         else:
             priority_rules = [
                 (("PARENT",), ("TV", "TV_SHORT", "ONA")),
@@ -442,7 +492,7 @@ def resolve_series_hierarchy(anime_meta, original_clean_name, cache):
                     if not raw_names:
                         continue
                     cand_title = raw_names[0]
-                    if current.get("format") in ("TV", "TV_SHORT") and not shares_title_prefix(cand_title, current.get("title", "")):
+                    if current.get("format") in ("TV", "TV_SHORT") and not shares_franchise_title(cand_title, current.get("title", "")):
                         continue
                     rel_id = rel.get("id")
                     if (rel_id and rel_id in visited) or cand_title.lower() in visited:
@@ -846,6 +896,14 @@ def parse_episode_and_season(file_name, folder_path, forced_season=None):
     if trail_num:
         return season, int(trail_num.group(1)), None
 
+    release_num = re.search(
+        r'(?:^|\s)0*(\d{1,3})(?:v\d+)?\s+(?:\d{3,4}p|BD|BDRip|BluRay|WEB|WEB-DL|WEBRip|Hi10p|HEVC|x264|x265)\b',
+        cleaned,
+        re.IGNORECASE
+    )
+    if release_num:
+        return season, int(release_num.group(1)), None
+
     return season, None, None
 
 
@@ -1230,6 +1288,16 @@ def main():
                         and file_name.lower().startswith(f"{active_title.lower()} - s00e")
                     )
 
+                    canonical_ep = None
+                    canonical_label = None
+                    if season == 0 and not spinoff_override:
+                        canonical_ep, canonical_label = canonical_special_number(
+                            active_title, [unwrapped_base, special_subtitle], episode
+                        )
+                        if canonical_ep is not None:
+                            episode = canonical_ep
+                            already_in_s00 = False
+
                     if already_in_s00:
                         ep_m = re.search(r'\bS00E0*(\d+)\b', file_name, re.IGNORECASE)
                         if ep_m and int(ep_m.group(1)) > 0:
@@ -1238,7 +1306,7 @@ def main():
                     else:
                         if ext in SUBTITLE_EXTS and video_key in movie_ep_by_base:
                             episode = movie_ep_by_base[video_key]
-                        elif season == 0 and (
+                        elif season == 0 and canonical_ep is None and (
                             eff_forced_season == 0
                             or (eff_forced_season is None and is_special_item(unwrapped_base + ext, rel_subpath, active_title))
                             or s00_has_dupes
@@ -1259,7 +1327,7 @@ def main():
                         if episode is not None:
                             ep_tag = f"S{season:02d}E{episode:02d}-E{end_episode:02d}" if end_episode else f"S{season:02d}E{episode:02d}"
                             if season == 0:
-                                label = extract_special_label(unwrapped_base, active_title, special_subtitle)
+                                label = canonical_label or extract_special_label(unwrapped_base, active_title, special_subtitle)
                             else:
                                 label = extract_episode_title(unwrapped_base, active_title)
 
