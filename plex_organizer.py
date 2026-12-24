@@ -518,6 +518,13 @@ def resolve_series_hierarchy(anime_meta, original_clean_name, cache):
     return anime_meta
 
 
+def is_same_series_sequel(parent_title, sequel_title):
+    """True when a sequel title contains all core words of the parent title (e.g. 'Zoku Sayonara Zetsubou Sensei')."""
+    parent_words = [w for w in normalize_text(parent_title).split() if len(w) >= 2 and w not in STOP_WORDS]
+    sequel_words = set(normalize_text(sequel_title).split())
+    return bool(parent_words) and all(w in sequel_words for w in parent_words)
+
+
 def detect_standalone_spinoff_from_file(unwrapped_base, parent_meta, cache):
     norm_file = normalize_text(unwrapped_base)
     if not norm_file or not parent_meta:
@@ -531,6 +538,8 @@ def detect_standalone_spinoff_from_file(unwrapped_base, parent_meta, cache):
                 raw_names = rel.get("raw_names", list())
                 title = raw_names[0] if raw_names else rel_name.title()
                 fmt = rel.get("format")
+                if rel.get("relationType") == "SEQUEL" and is_same_series_sequel(parent_meta.get("title", ""), title):
+                    continue
                 if fmt in ("TV", "TV_SHORT", "ONA") and not shares_title_prefix(parent_meta.get("title", ""), title):
                     return {
                         "title": title,
